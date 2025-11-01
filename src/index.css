@@ -1,0 +1,34 @@
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
+    'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  
+  /* Global Theme */
+  background-color: #111111;
+  color: #F0E68C;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+/* This filter will tint your placeholder logo to the pale yellow color */
+/* Assumes the logo is black or monochrome. Remove if using a color logo. */
+.logo {
+  height: 40px; 
+  width: auto;
+  /* This filter converts black to #F0E68C */
+  filter: brightness(0) saturate(100%) invert(88%) sepia(21%) saturate(541%) hue-rotate(352deg) brightness(105%) contrast(95%);
+}
+
+/* Ensures the gallery canvas fills its container */
+.circular-gallery canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}

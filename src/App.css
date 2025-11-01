@@ -1,0 +1,15 @@
+.App {
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden; /* Prevents scrollbars from App component */
+  display: flex;
+  flex-direction: column;
+  background-color: #111111; /* Main Black background */
+}
+
+.gallery-container {
+  flex: 1; /* Makes the gallery fill the remaining space */
+  height: 100%; 
+  width: 100%;
+  position: relative; /* Ensures it contains the canvas correctly */
+}
