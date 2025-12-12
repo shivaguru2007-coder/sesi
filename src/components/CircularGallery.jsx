@@ -1,6 +1,5 @@
-import { Camera, Mesh, Plane, Program, Renderer, Texture, Transform } from 'ogl';
+import { Camera, Mesh, Plane, Program, Renderer, Texture, Transform, Raycast, Vec2 } from 'ogl';
 import { useEffect, useRef } from 'react';
-
 import './CircularGallery.css';
 
 function debounce(func, wait) {
@@ -29,16 +28,21 @@ function createTextTexture(gl, text, font = 'bold 30px monospace', color = 'blac
   const context = canvas.getContext('2d');
   context.font = font;
   const metrics = context.measureText(text);
-  const textWidth = Math.ceil(metrics.width);
-  const textHeight = Math.ceil(parseInt(font, 10) * 1.2);
+  
+  // Safety: Ensure texture has minimum dimensions
+  const textWidth = Math.max(Math.ceil(metrics.width), 20); 
+  const textHeight = Math.max(Math.ceil(parseInt(font, 10) * 1.2), 20);
+  
   canvas.width = textWidth + 20;
   canvas.height = textHeight + 20;
+  
   context.font = font;
   context.fillStyle = color;
   context.textBaseline = 'middle';
   context.textAlign = 'center';
   context.clearRect(0, 0, canvas.width, canvas.height);
   context.fillText(text, canvas.width / 2, canvas.height / 2);
+  
   const texture = new Texture(gl, { generateMipmaps: false });
   texture.image = canvas;
   return { texture, width: canvas.width, height: canvas.height };
@@ -84,12 +88,22 @@ class Title {
       transparent: true
     });
     this.mesh = new Mesh(this.gl, { geometry, program });
-    const aspect = width / height;
-    const textHeight = this.plane.scale.y * 0.15;
-    const textWidth = textHeight * aspect;
-    this.mesh.scale.set(textWidth, textHeight, 1);
-    this.mesh.position.y = -this.plane.scale.y * 0.5 - textHeight * 0.5 - 0.05;
+    
+    // 1. Attach to the plane (image card)
     this.mesh.setParent(this.plane);
+
+    // 2. Calculate scale in LOCAL coordinates
+    // We want the text to be roughly 15% of the card's height
+    const localHeight = 0.15; 
+    const aspect = width / height;
+    const localWidth = localHeight * aspect;
+
+    this.mesh.scale.set(localWidth, localHeight, 1);
+    
+    // 3. Position in LOCAL coordinates
+    // The card goes from -0.5 to 0.5 in Y.
+    // We place the text at -0.5 (bottom) minus half the text height, minus a tiny padding (0.02)
+    this.mesh.position.y = -0.5 - (localHeight / 2) - 0.02;
   }
 }
 
@@ -179,7 +193,6 @@ class Media {
           
           float d = roundedBoxSDF(vUv - 0.5, vec2(0.5 - uBorderRadius), uBorderRadius);
           
-          // Smooth antialiasing for edges
           float edgeSmooth = 0.002;
           float alpha = 1.0 - smoothstep(-edgeSmooth, edgeSmooth, d);
           
@@ -218,7 +231,7 @@ class Media {
       renderer: this.renderer,
       text: this.text,
       textColor: this.textColor,
-      fontFamily: this.font // Corrected: passing font to fontFamily
+      font: this.font
     });
   }
   update(scroll, direction) {
@@ -270,11 +283,16 @@ class Media {
         this.plane.program.uniforms.uViewportSizes.value = [this.viewport.width, this.viewport.height];
       }
     }
-    this.scale = this.screen.height / 1500;
+    
+    // Zoom Settings for ~5 Cards Visible
+    this.scale = this.screen.height / 1250; 
+    
     this.plane.scale.y = (this.viewport.height * (900 * this.scale)) / this.screen.height;
     this.plane.scale.x = (this.viewport.width * (700 * this.scale)) / this.screen.width;
+    
     this.plane.program.uniforms.uPlaneSizes.value = [this.plane.scale.x, this.plane.scale.y];
     this.padding = 2;
+    
     this.width = this.plane.scale.x + this.padding;
     this.widthTotal = this.width * this.length;
     this.x = this.width * this.index;
@@ -291,23 +309,37 @@ class App {
       borderRadius = 0,
       font = 'bold 30px Figtree',
       scrollSpeed = 2,
-      scrollEase = 0.05
+      scrollEase = 0.05,
+      onItemClick
     } = {}
   ) {
-    autoBind(this); // Binding `this` for all methods in the App class
+    autoBind(this);
     this.container = container;
     this.scrollSpeed = scrollSpeed;
+    this.onItemClick = onItemClick;
     this.scroll = { ease: scrollEase, current: 0, target: 0, last: 0 };
     this.onCheckDebounce = debounce(this.onCheck, 200);
+    
+    if (typeof Vec2 !== 'undefined') {
+      this.mouse = new Vec2();
+      this.clickStart = new Vec2();
+    }
+
     this.createRenderer();
     this.createCamera();
     this.createScene();
     this.onResize();
     this.createGeometry();
     this.createMedias(items, bend, textColor, borderRadius, font);
+    
+    if (typeof Raycast !== 'undefined') {
+      this.raycast = new Raycast(this.gl);
+    }
+
     this.update();
     this.addEventListeners();
   }
+
   createRenderer() {
     this.renderer = new Renderer({
       alpha: true,
@@ -318,37 +350,29 @@ class App {
     this.gl.clearColor(0, 0, 0, 0);
     this.container.appendChild(this.gl.canvas);
   }
+
   createCamera() {
     this.camera = new Camera(this.gl);
     this.camera.fov = 45;
-    this.camera.position.z = 20;
+    this.camera.position.z = 20; 
   }
+
   createScene() {
     this.scene = new Transform();
   }
+
   createGeometry() {
     this.planeGeometry = new Plane(this.gl, {
       heightSegments: 50,
       widthSegments: 100
     });
   }
+
   createMedias(items, bend = 1, textColor, borderRadius, font) {
-    const defaultItems = [
-      { image: `https://picsum.photos/seed/1/800/600?grayscale`, text: 'Bridge' },
-      { image: `https://picsum.photos/seed/2/800/600?grayscale`, text: 'Desk Setup' },
-      { image: `https://picsum.photos/seed/3/800/600?grayscale`, text: 'Waterfall' },
-      { image: `https://picsum.photos/seed/4/800/600?grayscale`, text: 'Strawberries' },
-      { image: `https://picsum.photos/seed/5/800/600?grayscale`, text: 'Deep Diving' },
-      { image: `https://picsum.photos/seed/16/800/600?grayscale`, text: 'Train Track' },
-      { image: `https://picsum.photos/seed/17/800/600?grayscale`, text: 'Santorini' },
-      { image: `https://picsum.photos/seed/8/800/600?grayscale`, text: 'Blurry Lights' },
-      { image: `https://picsum.photos/seed/9/800/600?grayscale`, text: 'New York' },
-      { image: `https://picsum.photos/seed/10/800/600?grayscale`, text: 'Good Boy' },
-      { image: `https://picsum.photos/seed/21/800/600?grayscale`, text: 'Coastline' },
-      { image: `https://picsum.photos/seed/12/800/600?grayscale`, text: 'Palm Trees' }
-    ];
+    const defaultItems = [{ image: `https://picsum.photos/seed/1/800/600?grayscale`, text: 'Bridge' }];
     const galleryItems = items && items.length ? items : defaultItems;
     this.mediasImages = galleryItems.concat(galleryItems);
+    
     this.medias = this.mediasImages.map((data, index) => {
       return new Media({
         geometry: this.planeGeometry,
@@ -368,26 +392,68 @@ class App {
       });
     });
   }
+
   onTouchDown(e) {
     this.isDown = true;
     this.scroll.position = this.scroll.current;
-    this.start = e.touches ? e.touches[0].clientX : e.clientX;
+    
+    const x = e.touches ? e.touches[0].clientX : e.clientX;
+    const y = e.touches ? e.touches[0].clientY : e.clientY;
+    
+    this.start = x;
+    this.clickStart.set(x, y);
   }
+
   onTouchMove(e) {
     if (!this.isDown) return;
     const x = e.touches ? e.touches[0].clientX : e.clientX;
     const distance = (this.start - x) * (this.scrollSpeed * 0.025);
     this.scroll.target = this.scroll.position + distance;
   }
-  onTouchUp() {
+
+  onTouchUp(e) {
     this.isDown = false;
     this.onCheck();
+
+    const x = e.changedTouches ? e.changedTouches[0].clientX : e.clientX;
+    const y = e.changedTouches ? e.changedTouches[0].clientY : e.clientY;
+
+    if (this.clickStart && this.onItemClick) {
+      const dist = Math.hypot(x - this.clickStart.x, y - this.clickStart.y);
+      if (dist < 5) {
+        this.handleClick(x, y);
+      }
+    }
   }
+
+  handleClick(x, y) {
+    if (!this.raycast || !this.mouse || !this.camera) return;
+
+    this.mouse.set(
+      (x / this.renderer.width) * 2 - 1,
+      -(y / this.renderer.height) * 2 + 1
+    );
+
+    this.raycast.castMouse(this.camera, this.mouse);
+    
+    const meshes = this.medias.map(m => m.plane);
+    const hits = this.raycast.intersectBounds(meshes);
+
+    if (hits && hits.length) {
+      const hitMesh = hits[0];
+      const hitMediaIndex = this.medias.findIndex(m => m.plane === hitMesh);
+      if (hitMediaIndex !== -1) {
+        this.onItemClick(hitMediaIndex);
+      }
+    }
+  }
+
   onWheel(e) {
     const delta = e.deltaY || e.wheelDelta || e.detail;
     this.scroll.target += (delta > 0 ? this.scrollSpeed : -this.scrollSpeed) * 0.2;
     this.onCheckDebounce();
   }
+
   onCheck() {
     if (!this.medias || !this.medias[0]) return;
     const width = this.medias[0].width;
@@ -395,6 +461,7 @@ class App {
     const item = width * itemIndex;
     this.scroll.target = this.scroll.target < 0 ? -item : item;
   }
+
   onResize() {
     this.screen = {
       width: this.container.clientWidth,
@@ -408,20 +475,27 @@ class App {
     const height = 2 * Math.tan(fov / 2) * this.camera.position.z;
     const width = height * this.camera.aspect;
     this.viewport = { width, height };
+    
+    if(this.raycast) this.raycast.camera = this.camera;
+
     if (this.medias) {
       this.medias.forEach(media => media.onResize({ screen: this.screen, viewport: this.viewport }));
     }
   }
+
   update() {
     this.scroll.current = lerp(this.scroll.current, this.scroll.target, this.scroll.ease);
     const direction = this.scroll.current > this.scroll.last ? 'right' : 'left';
     if (this.medias) {
       this.medias.forEach(media => media.update(this.scroll, direction));
     }
+    
+    this.scene.updateMatrixWorld();
     this.renderer.render({ scene: this.scene, camera: this.camera });
     this.scroll.last = this.scroll.current;
     this.raf = window.requestAnimationFrame(this.update);
   }
+
   addEventListeners() {
     this.boundOnResize = this.onResize.bind(this);
     this.boundOnWheel = this.onWheel.bind(this);
@@ -438,6 +512,7 @@ class App {
     window.addEventListener('touchmove', this.boundOnTouchMove);
     window.addEventListener('touchend', this.boundOnTouchUp);
   }
+
   destroy() {
     window.cancelAnimationFrame(this.raf);
     window.removeEventListener('resize', this.boundOnResize);
@@ -462,14 +537,24 @@ export default function CircularGallery({
   borderRadius = 0.05,
   font = 'bold 30px Figtree',
   scrollSpeed = 2,
-  scrollEase = 0.05
+  scrollEase = 0.05,
+  onItemClick
 }) {
   const containerRef = useRef(null);
   useEffect(() => {
-    const app = new App(containerRef.current, { items, bend, textColor, borderRadius, font, scrollSpeed, scrollEase });
+    const app = new App(containerRef.current, { 
+        items, 
+        bend, 
+        textColor, 
+        borderRadius, 
+        font, 
+        scrollSpeed, 
+        scrollEase,
+        onItemClick 
+    });
     return () => {
       app.destroy();
     };
-  }, [items, bend, textColor, borderRadius, font, scrollSpeed, scrollEase]);
+  }, [items, bend, textColor, borderRadius, font, scrollSpeed, scrollEase, onItemClick]);
   return <div className="circular-gallery" ref={containerRef} />;
 }
